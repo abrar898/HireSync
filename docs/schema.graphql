@@ -1,0 +1,543 @@
+# HireSync GraphQL Schema
+# ========================
+
+# Scalars
+scalar DateTime
+scalar JSON
+
+# Enums
+enum UserRole {
+  candidate
+  interviewer
+  admin
+  hiring_manager
+  org_admin
+}
+
+enum SessionState {
+  scheduled
+  live
+  paused
+  completed
+  recorded
+  cancelled
+}
+
+enum Difficulty {
+  easy
+  medium
+  hard
+}
+
+enum RunStatus {
+  queued
+  running
+  completed
+  error
+  timeout
+}
+
+enum PlanType {
+  free
+  pro
+  enterprise
+}
+
+enum WebhookEvent {
+  session_created
+  session_started
+  session_completed
+  run_completed
+  recording_available
+  score_created
+}
+
+# Types
+type User {
+  id: ID!
+  email: String!
+  name: String!
+  role: UserRole!
+  orgId: ID
+  organization: Organization
+  avatarUrl: String
+  timezone: String
+  skills: [String!]
+  bio: String
+  publicPortfolio: String
+  createdAt: DateTime!
+  lastSeen: DateTime
+
+  # Relationships
+  hostedSessions(
+    status: SessionState
+    first: Int
+    after: String
+  ): SessionConnection!
+  participatedSessions(
+    status: SessionState
+    first: Int
+    after: String
+  ): SessionConnection!
+  scores: [Score!]!
+}
+
+type Organization {
+  id: ID!
+  name: String!
+  plan: PlanType!
+  createdAt: DateTime!
+
+  # Relationships
+  members(first: Int, after: String): UserConnection!
+  sessions(status: SessionState, first: Int, after: String): SessionConnection!
+  webhooks: [Webhook!]!
+  auditLogs(first: Int, after: String): AuditLogConnection!
+}
+
+type Session {
+  id: ID!
+  orgId: ID
+  organization: Organization
+  hostUserId: ID!
+  host: User!
+  guestUserId: ID
+  guest: User
+  language: String!
+  templateId: ID
+  questionId: ID
+  question: Question
+  difficulty: String
+  state: SessionState!
+  durationMin: Int!
+  scheduledAt: DateTime
+  startedAt: DateTime
+  endedAt: DateTime
+  inviteToken: String!
+  files: [SessionFile!]!
+  recordingUrl: String
+  transcriptUrl: String
+  tags: [String!]
+  createdAt: DateTime!
+
+  # Relationships
+  runJobs(first: Int, after: String): RunJobConnection!
+  scores: [Score!]!
+  participants: [User!]!
+}
+
+type SessionFile {
+  path: String!
+  content: String!
+  language: String!
+}
+
+type Question {
+  id: ID!
+  title: String!
+  description: String!
+  canonicalSolution: String
+  tests: [TestCase!]
+  difficulty: Difficulty!
+  tags: [String!]!
+  createdBy: ID!
+  author: User!
+  isPublic: Boolean!
+  version: Int!
+  createdAt: DateTime!
+}
+
+type TestCase {
+  stdin: String!
+  expected: String!
+  hidden: Boolean
+  description: String
+}
+
+type RunJob {
+  id: ID!
+  sessionId: ID!
+  session: Session!
+  fileSnapshot: [FileSnapshot!]!
+  language: String!
+  stdin: String
+  status: RunStatus!
+  stdout: String
+  stderr: String
+  exitCode: Int
+  startedAt: DateTime
+  finishedAt: DateTime
+  executionTimeMs: Int
+  workerId: String
+}
+
+type FileSnapshot {
+  path: String!
+  content: String!
+}
+
+type Score {
+  id: ID!
+  sessionId: ID!
+  session: Session!
+  scorerId: ID!
+  scorer: User!
+  rubric: [RubricItem!]!
+  totalScore: Float!
+  notes: String
+  createdAt: DateTime!
+  visibleToCandidate: Boolean!
+}
+
+type RubricItem {
+  name: String!
+  maxScore: Float!
+  score: Float!
+  notes: String
+}
+
+type AuditLog {
+  id: ID!
+  orgId: ID!
+  actorId: ID!
+  actor: User!
+  action: String!
+  target: String!
+  metadata: JSON
+  timestamp: DateTime!
+}
+
+type Webhook {
+  id: ID!
+  orgId: ID!
+  url: String!
+  events: [WebhookEvent!]!
+  status: String!
+  createdAt: DateTime!
+}
+
+# Connection Types (Relay-style pagination)
+type PageInfo {
+  hasNextPage: Boolean!
+  hasPreviousPage: Boolean!
+  startCursor: String
+  endCursor: String
+}
+
+type UserEdge {
+  cursor: String!
+  node: User!
+}
+
+type UserConnection {
+  edges: [UserEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type SessionEdge {
+  cursor: String!
+  node: Session!
+}
+
+type SessionConnection {
+  edges: [SessionEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type QuestionEdge {
+  cursor: String!
+  node: Question!
+}
+
+type QuestionConnection {
+  edges: [QuestionEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type RunJobEdge {
+  cursor: String!
+  node: RunJob!
+}
+
+type RunJobConnection {
+  edges: [RunJobEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type AuditLogEdge {
+  cursor: String!
+  node: AuditLog!
+}
+
+type AuditLogConnection {
+  edges: [AuditLogEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+# Input Types
+input CreateSessionInput {
+  language: String!
+  durationMin: Int = 45
+  templateId: ID
+  questionId: ID
+  scheduledAt: DateTime
+  tags: [String!]
+}
+
+input UpdateSessionInput {
+  state: SessionState
+  tags: [String!]
+}
+
+input CreateQuestionInput {
+  title: String!
+  description: String!
+  canonicalSolution: String
+  tests: [TestCaseInput!]
+  difficulty: Difficulty!
+  tags: [String!]!
+  isPublic: Boolean = false
+}
+
+input UpdateQuestionInput {
+  title: String
+  description: String
+  canonicalSolution: String
+  tests: [TestCaseInput!]
+  difficulty: Difficulty
+  tags: [String!]
+  isPublic: Boolean
+}
+
+input TestCaseInput {
+  stdin: String!
+  expected: String!
+  hidden: Boolean = false
+  description: String
+}
+
+input RunCodeInput {
+  sessionId: ID!
+  files: [FileSnapshotInput!]!
+  stdin: String
+  timeoutSec: Int = 30
+}
+
+input FileSnapshotInput {
+  path: String!
+  content: String!
+}
+
+input CreateScoreInput {
+  sessionId: ID!
+  rubric: [RubricItemInput!]!
+  notes: String
+  visibleToCandidate: Boolean = false
+}
+
+input RubricItemInput {
+  name: String!
+  maxScore: Float!
+  score: Float!
+  notes: String
+}
+
+input UpdateUserInput {
+  name: String
+  timezone: String
+  avatarUrl: String
+  bio: String
+  skills: [String!]
+}
+
+input RegisterWebhookInput {
+  url: String!
+  events: [WebhookEvent!]!
+}
+
+# Queries
+type Query {
+  # User queries
+  me: User!
+  user(id: ID!): User
+
+  # Session queries
+  session(id: ID!): Session
+  sessions(
+    status: SessionState
+    first: Int
+    after: String
+  ): SessionConnection!
+  sessionByInviteToken(token: String!): Session
+
+  # Question queries
+  question(id: ID!): Question
+  questions(
+    difficulty: Difficulty
+    tags: [String!]
+    first: Int
+    after: String
+  ): QuestionConnection!
+
+  # Organization queries
+  organization(id: ID!): Organization
+  myOrganization: Organization
+
+  # Admin queries
+  platformStats: PlatformStats!
+  workerStatus: JSON!
+  auditLogs(
+    action: String
+    first: Int
+    after: String
+  ): AuditLogConnection!
+}
+
+type PlatformStats {
+  activeSessions: Int!
+  totalUsers: Int!
+  totalSessions: Int!
+  totalQuestions: Int!
+  queueDepth: Int!
+}
+
+# Mutations
+type Mutation {
+  # Auth mutations
+  register(
+    email: String!
+    password: String!
+    name: String!
+    role: UserRole = candidate
+  ): AuthPayload!
+
+  login(email: String!, password: String!): AuthPayload!
+
+  refreshToken(refreshToken: String!): TokenPayload!
+
+  logout: Boolean!
+
+  # User mutations
+  updateProfile(input: UpdateUserInput!): User!
+
+  # Session mutations
+  createSession(input: CreateSessionInput!): CreateSessionPayload!
+
+  updateSession(id: ID!, input: UpdateSessionInput!): Session!
+
+  joinSession(token: String!): JoinSessionPayload!
+
+  startSession(id: ID!): Session!
+
+  endSession(id: ID!): Session!
+
+  runCode(input: RunCodeInput!): RunCodePayload!
+
+  # Question mutations
+  createQuestion(input: CreateQuestionInput!): Question!
+
+  updateQuestion(id: ID!, input: UpdateQuestionInput!): Question!
+
+  deleteQuestion(id: ID!): Boolean!
+
+  # Score mutations
+  createScore(input: CreateScoreInput!): Score!
+
+  # Recording mutations
+  startRecording(sessionId: ID!): RecordingPayload!
+
+  stopRecording(sessionId: ID!): RecordingPayload!
+
+  # Webhook mutations
+  registerWebhook(input: RegisterWebhookInput!): Webhook!
+
+  deleteWebhook(id: ID!): Boolean!
+
+  # Organization mutations
+  inviteToOrganization(orgId: ID!, email: String!, role: UserRole!): Boolean!
+}
+
+# Payload Types
+type AuthPayload {
+  user: User!
+  accessToken: String!
+  refreshToken: String!
+}
+
+type TokenPayload {
+  accessToken: String!
+  refreshToken: String!
+}
+
+type CreateSessionPayload {
+  session: Session!
+  inviteLink: String!
+}
+
+type JoinSessionPayload {
+  session: Session!
+  role: String!
+}
+
+type RunCodePayload {
+  jobId: ID!
+  status: RunStatus!
+}
+
+type RecordingPayload {
+  recordingId: ID
+  status: String!
+}
+
+# Subscriptions
+type Subscription {
+  # Session subscriptions
+  sessionUpdated(sessionId: ID!): Session!
+
+  participantJoined(sessionId: ID!): User!
+
+  participantLeft(sessionId: ID!): ID!
+
+  # Editor subscriptions
+  editorUpdate(sessionId: ID!): EditorUpdate!
+
+  cursorUpdate(sessionId: ID!): CursorUpdate!
+
+  # Run subscriptions
+  runCompleted(sessionId: ID!): RunJob!
+}
+
+type EditorUpdate {
+  userId: ID!
+  fileIndex: Int!
+  changes: JSON!
+}
+
+type CursorUpdate {
+  userId: ID!
+  fileIndex: Int!
+  position: CursorPosition!
+  selection: Selection
+}
+
+type CursorPosition {
+  line: Int!
+  column: Int!
+}
+
+type Selection {
+  start: CursorPosition!
+  end: CursorPosition!
+}
+
+# Schema
+schema {
+  query: Query
+  mutation: Mutation
+  subscription: Subscription
+}
