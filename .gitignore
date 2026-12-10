@@ -65,3 +65,8 @@ credentials.json
 
 # Sandbox artifacts
 sandbox-service/runners/*/workspace/
+
+# tsc -b output for the Vite config
+client/vite.config.js
+client/vite.config.d.ts
+.vercel

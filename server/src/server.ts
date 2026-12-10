@@ -5,6 +5,7 @@ import { connectDatabase } from './config/database.js';
 import { connectRedis } from './config/redis.js';
 import { logger } from './utils/logger.js';
 import { config } from './config/index.js';
+import { seedDemo } from './scripts/seedDemo.js';
 
 const server = http.createServer(app);
 
@@ -17,15 +18,16 @@ async function startServer(): Promise<void> {
     await connectDatabase();
     logger.info('Connected to MongoDB');
 
-    // Connect to Redis
+    // Redis if REDIS_URL is set, otherwise an in-memory store
     await connectRedis();
-    logger.info('Connected to Redis');
+
+    if (config.seedDemo) {
+      await seedDemo().catch((error) => logger.error('Demo seed failed:', error));
+    }
 
     // Start HTTP server
     server.listen(config.port, () => {
       logger.info(`Server running on port ${config.port} in ${config.nodeEnv} mode`);
-      logger.info(`API: http://localhost:${config.port}`);
-      logger.info(`Socket.io: ws://localhost:${config.port}`);
     });
   } catch (error) {
     logger.error('Failed to start server:', error);

@@ -1,15 +1,19 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { api } from '@/lib/api';
+import { disconnectSocket } from '@/lib/socket';
+import type { UserRole } from '@/types';
 
 export interface User {
   id: string;
   email: string;
   name: string;
-  role: 'candidate' | 'interviewer' | 'admin' | 'hiring_manager' | 'org_admin';
+  role: UserRole;
   orgId?: string;
   avatarUrl?: string;
   timezone?: string;
+  bio?: string;
+  skills?: string[];
 }
 
 interface AuthState {
@@ -18,16 +22,19 @@ interface AuthState {
   refreshToken: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-
-  // Actions
   setTokens: (accessToken: string, refreshToken: string) => void;
   setUser: (user: User) => void;
-  login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, name: string, role?: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<User>;
+  register: (email: string, password: string, name: string, role: 'candidate' | 'interviewer') => Promise<User>;
   logout: () => void;
-  refreshAuth: () => Promise<void>;
+  bootstrap: () => Promise<void>;
   fetchUser: () => Promise<void>;
 }
+
+const setHeader = (token: string | null) => {
+  if (token) api.defaults.headers.common.Authorization = `Bearer ${token}`;
+  else delete api.defaults.headers.common.Authorization;
+};
 
 export const useAuthStore = create<AuthState>()(
   persist(
@@ -39,88 +46,47 @@ export const useAuthStore = create<AuthState>()(
       isLoading: true,
 
       setTokens: (accessToken, refreshToken) => {
+        setHeader(accessToken);
         set({ accessToken, refreshToken, isAuthenticated: true });
-        api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`;
       },
 
-      setUser: (user) => {
-        set({ user, isLoading: false });
-      },
+      setUser: (user) => set({ user }),
 
       login: async (email, password) => {
-        const response = await api.post('/api/v1/auth/login', { email, password });
-        const { user, accessToken, refreshToken } = response.data;
-
-        set({
-          user,
-          accessToken,
-          refreshToken,
-          isAuthenticated: true,
-          isLoading: false,
-        });
-
-        api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`;
+        const { data } = await api.post('/api/v1/auth/login', { email, password });
+        setHeader(data.accessToken);
+        set({ user: data.user, accessToken: data.accessToken, refreshToken: data.refreshToken, isAuthenticated: true, isLoading: false });
+        return data.user;
       },
 
       register: async (email, password, name, role) => {
-        const response = await api.post('/api/v1/auth/register', {
-          email,
-          password,
-          name,
-          role,
-        });
-        const { user, accessToken, refreshToken } = response.data;
-
-        set({
-          user,
-          accessToken,
-          refreshToken,
-          isAuthenticated: true,
-          isLoading: false,
-        });
-
-        api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`;
+        const { data } = await api.post('/api/v1/auth/register', { email, password, name, role });
+        setHeader(data.accessToken);
+        set({ user: data.user, accessToken: data.accessToken, refreshToken: data.refreshToken, isAuthenticated: true, isLoading: false });
+        return data.user;
       },
 
       logout: () => {
-        set({
-          user: null,
-          accessToken: null,
-          refreshToken: null,
-          isAuthenticated: false,
-          isLoading: false,
-        });
-        delete api.defaults.headers.common['Authorization'];
+        disconnectSocket();
+        setHeader(null);
+        set({ user: null, accessToken: null, refreshToken: null, isAuthenticated: false, isLoading: false });
       },
 
-      refreshAuth: async () => {
-        const { refreshToken } = get();
-        if (!refreshToken) {
-          set({ isLoading: false });
+      // On page load: if we have a token, check it (the API interceptor refreshes it if expired).
+      bootstrap: async () => {
+        const { accessToken } = get();
+        if (!accessToken) {
+          set({ isLoading: false, isAuthenticated: false });
           return;
         }
-
-        try {
-          const response = await api.post('/api/v1/auth/refresh', { refreshToken });
-          const { accessToken, refreshToken: newRefreshToken } = response.data;
-
-          set({
-            accessToken,
-            refreshToken: newRefreshToken,
-            isAuthenticated: true,
-          });
-
-          api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`;
-          await get().fetchUser();
-        } catch {
-          get().logout();
-        }
+        setHeader(accessToken);
+        await get().fetchUser();
       },
 
       fetchUser: async () => {
         try {
-          const response = await api.get('/api/v1/auth/me');
-          set({ user: response.data.user, isLoading: false });
+          const { data } = await api.get('/api/v1/auth/me');
+          set({ user: data.user, isAuthenticated: true, isLoading: false });
         } catch {
           get().logout();
         }
@@ -128,18 +94,16 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: 'hiresync-auth',
-      partialize: (state) => ({
-        accessToken: state.accessToken,
-        refreshToken: state.refreshToken,
-      }),
-      onRehydrateStorage: () => (state) => {
-        if (state?.accessToken) {
-          api.defaults.headers.common['Authorization'] = `Bearer ${state.accessToken}`;
-          state.refreshAuth();
-        } else {
-          state?.logout();
-        }
-      },
+      partialize: (state) => ({ accessToken: state.accessToken, refreshToken: state.refreshToken }),
     }
   )
 );
+
+// Keep the store in sync with token refreshes and forced logouts from the API layer.
+window.addEventListener('hiresync:token', (e) => {
+  const { accessToken, refreshToken } = (e as CustomEvent).detail;
+  useAuthStore.setState({ accessToken, refreshToken });
+});
+window.addEventListener('hiresync:logout', () => useAuthStore.getState().logout());
+
+export const canHost = (role?: UserRole) => !!role && role !== 'candidate';

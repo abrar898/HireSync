@@ -48,13 +48,10 @@ router.get(
         offset = 0,
       } = req.query;
 
-      const query: Record<string, unknown> = {
-        $or: [
-          { isPublic: true },
-          { createdBy: req.user!._id },
-          { orgId: req.user!.orgId },
-        ],
-      };
+      // Only match on orgId when the user has one: `{ orgId: undefined }` would match everything.
+      const visibility: Record<string, unknown>[] = [{ isPublic: true }, { createdBy: req.user!._id }];
+      if (req.user!.orgId) visibility.push({ orgId: req.user!.orgId });
+      const query: Record<string, unknown> = { $or: visibility };
 
       if (difficulty) {
         query.difficulty = difficulty;

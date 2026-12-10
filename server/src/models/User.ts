@@ -97,9 +97,10 @@ const userSchema = new Schema<IUser, UserModel, IUserMethods>(
   {
     timestamps: true,
     toJSON: {
-      transform(_doc, ret) {
+      transform(_doc, ret: Record<string, unknown>) {
         delete ret.password;
         delete ret.__v;
+        ret.id = String(ret._id);
         return ret;
       },
     },

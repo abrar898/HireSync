@@ -1,7 +1,7 @@
 import { PassportStatic } from 'passport';
 import { Strategy as JwtStrategy, ExtractJwt, StrategyOptions } from 'passport-jwt';
 import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
-import { Strategy as GitHubStrategy } from 'passport-github2';
+import { Strategy as GitHubStrategy, Profile as GitHubProfile } from 'passport-github2';
 import { config } from './index.js';
 import { User, IUser } from '../models/User.js';
 import { logger } from '../utils/logger.js';
@@ -90,7 +90,7 @@ export function configurePassport(passport: PassportStatic): void {
         async (
           _accessToken: string,
           _refreshToken: string,
-          profile: GitHubStrategy.Profile,
+          profile: GitHubProfile,
           done: (error: Error | null, user?: IUser) => void
         ) => {
           try {

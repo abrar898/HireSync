@@ -1,88 +1,46 @@
-import { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
-import toast from 'react-hot-toast';
-import { sessionsApi } from '@/lib/api';
+import { useEffect, useRef, useState } from 'react';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { AlertCircle } from 'lucide-react';
+import { apiError, sessionsApi } from '@/lib/api';
 import { useAuthStore } from '@/stores/authStore';
+import { Logo } from '@/components/Brand';
+import { PageSpinner } from '@/components/ui';
 
 export function SessionJoinPage() {
   const { token } = useParams<{ token: string }>();
   const navigate = useNavigate();
-  const { isAuthenticated, isLoading: authLoading } = useAuthStore();
-  const [isJoining, setIsJoining] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { isAuthenticated, isLoading } = useAuthStore();
+  const [error, setError] = useState('');
+  const started = useRef(false);
 
   useEffect(() => {
-    if (authLoading) return;
+    if (!isAuthenticated || !token || started.current) return;
+    started.current = true;
+    sessionsApi
+      .join(token)
+      .then(({ data }) => navigate(`/session/${data.sessionId}`, { replace: true }))
+      .catch((err) => setError(apiError(err, 'This invite link is not valid')));
+  }, [isAuthenticated, token, navigate]);
 
-    if (!isAuthenticated) {
-      // Redirect to login with return URL
-      navigate(`/login?redirect=/join/${token}`);
-      return;
-    }
+  if (isLoading) return <PageSpinner />;
+  if (!isAuthenticated) return <Navigate to={`/login?next=${encodeURIComponent(`/join/${token}`)}`} replace />;
 
-    // Join session
-    const joinSession = async () => {
-      setIsJoining(true);
-      try {
-        const response = await sessionsApi.join(token!);
-        const sessionId = response.data.sessionId || response.data.session?.id;
-
-        if (sessionId) {
-          toast.success('Joined session successfully');
-          navigate(`/session/${sessionId}/waiting-room`);
-        } else {
-          throw new Error('Invalid session response');
-        }
-      } catch (err: unknown) {
-        const message =
-          err instanceof Error ? err.message : 'Failed to join session';
-        setError(message);
-        toast.error(message);
-      } finally {
-        setIsJoining(false);
-      }
-    };
-
-    joinSession();
-  }, [token, isAuthenticated, authLoading, navigate]);
-
-  if (authLoading || isJoining) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
+  return (
+    <div className="flex min-h-[100dvh] flex-col items-center justify-center px-4">
+      <Logo className="mb-8" />
+      {error ? (
+        <div className="card max-w-sm p-6 text-center animate-fade-up">
+          <AlertCircle className="mx-auto h-8 w-8 text-destructive" />
+          <h1 className="mt-3 text-lg font-semibold">Can't join this interview</h1>
+          <p className="mt-1.5 text-sm text-muted-foreground">{error}</p>
+          <Link to="/dashboard" className="btn-primary mt-5">Go to dashboard</Link>
+        </div>
+      ) : (
         <div className="text-center">
-          <Loader2 className="mx-auto h-8 w-8 animate-spin text-primary" />
-          <p className="mt-4 text-muted-foreground">
-            {authLoading ? 'Checking authentication...' : 'Joining session...'}
-          </p>
+          <PageSpinner />
+          <p className="-mt-16 text-sm text-muted-foreground">Joining the interview…</p>
         </div>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <div className="card max-w-md p-6 text-center">
-          <h2 className="text-xl font-semibold text-destructive">
-            Unable to Join Session
-          </h2>
-          <p className="mt-2 text-muted-foreground">{error}</p>
-          <div className="mt-6 flex justify-center gap-3">
-            <button className="btn-outline" onClick={() => navigate('/')}>
-              Go Home
-            </button>
-            <button
-              className="btn-primary"
-              onClick={() => window.location.reload()}
-            >
-              Try Again
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return null;
+      )}
+    </div>
+  );
 }

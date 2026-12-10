@@ -1,12 +1,10 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { ReactNode } from 'react';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuthStore } from '@/stores/authStore';
-
-// Layouts
 import { MainLayout } from '@/layouts/MainLayout';
 import { AuthLayout } from '@/layouts/AuthLayout';
-import { SessionLayout } from '@/layouts/SessionLayout';
-
-// Pages
+import { PageSpinner } from '@/components/ui';
+import { LandingPage } from '@/pages/LandingPage';
 import { LoginPage } from '@/pages/auth/LoginPage';
 import { RegisterPage } from '@/pages/auth/RegisterPage';
 import { AuthCallbackPage } from '@/pages/auth/AuthCallbackPage';
@@ -15,53 +13,39 @@ import { SessionsPage } from '@/pages/SessionsPage';
 import { SessionCreatePage } from '@/pages/SessionCreatePage';
 import { SessionPage } from '@/pages/SessionPage';
 import { SessionJoinPage } from '@/pages/SessionJoinPage';
-import { WaitingRoomPage } from '@/pages/WaitingRoomPage';
 import { QuestionsPage } from '@/pages/QuestionsPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 
-// Protected route wrapper
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
+function RequireAuth({ children }: { children: ReactNode }) {
   const { isAuthenticated, isLoading } = useAuthStore();
-
-  if (isLoading) {
-    return (
-      <div className="flex h-screen items-center justify-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
-      </div>
-    );
-  }
-
+  const location = useLocation();
+  if (isLoading) return <PageSpinner />;
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
   }
-
   return <>{children}</>;
+}
+
+function GuestOnly({ children }: { children: ReactNode }) {
+  const { isAuthenticated, isLoading } = useAuthStore();
+  if (isLoading) return <PageSpinner />;
+  return isAuthenticated ? <Navigate to="/dashboard" replace /> : <>{children}</>;
 }
 
 export default function App() {
   return (
     <Routes>
-      {/* Public auth routes */}
-      <Route element={<AuthLayout />}>
+      <Route path="/" element={<LandingPage />} />
+
+      <Route element={<GuestOnly><AuthLayout /></GuestOnly>}>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
-        <Route path="/auth/callback" element={<AuthCallbackPage />} />
       </Route>
-
-      {/* Session join (may be public with invite token) */}
+      <Route path="/auth/callback" element={<AuthCallbackPage />} />
       <Route path="/join/:token" element={<SessionJoinPage />} />
-      <Route path="/session/:sessionId/waiting-room" element={<WaitingRoomPage />} />
 
-      {/* Protected main routes */}
-      <Route
-        element={
-          <ProtectedRoute>
-            <MainLayout />
-          </ProtectedRoute>
-        }
-      >
-        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+      <Route element={<RequireAuth><MainLayout /></RequireAuth>}>
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/sessions" element={<SessionsPage />} />
         <Route path="/sessions/new" element={<SessionCreatePage />} />
@@ -69,19 +53,7 @@ export default function App() {
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
 
-      {/* Live session (protected, full-screen layout) */}
-      <Route
-        path="/session/:sessionId"
-        element={
-          <ProtectedRoute>
-            <SessionLayout>
-              <SessionPage />
-            </SessionLayout>
-          </ProtectedRoute>
-        }
-      />
-
-      {/* 404 */}
+      <Route path="/session/:sessionId" element={<RequireAuth><SessionPage /></RequireAuth>} />
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
   );

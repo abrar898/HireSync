@@ -44,14 +44,20 @@ function generateTokens(user: IUser): { accessToken: string; refreshToken: strin
   };
 
   const accessToken = jwt.sign(payload, config.jwtSecret, {
-    expiresIn: config.jwtAccessExpiry,
+    expiresIn: config.jwtAccessExpiry as jwt.SignOptions['expiresIn'],
   });
 
   const refreshToken = jwt.sign(payload, config.jwtRefreshSecret, {
-    expiresIn: config.jwtRefreshExpiry,
+    expiresIn: config.jwtRefreshExpiry as jwt.SignOptions['expiresIn'],
   });
 
   return { accessToken, refreshToken };
+}
+
+// Tokens go in the URL fragment so they never reach server logs or Referer headers.
+function oauthRedirect(tokens: { accessToken: string; refreshToken: string }): string {
+  const params = new URLSearchParams(tokens);
+  return `${config.clientUrl}/auth/callback#${params.toString()}`;
 }
 
 // POST /api/v1/auth/register
@@ -194,7 +200,7 @@ router.get(
     const tokens = generateTokens(req.user as IUser);
     // Redirect to frontend with tokens
     res.redirect(
-      `${config.corsOrigin}/auth/callback?accessToken=${tokens.accessToken}&refreshToken=${tokens.refreshToken}`
+      oauthRedirect(tokens)
     );
   }
 );
@@ -211,7 +217,7 @@ router.get(
   (req: Request, res: Response) => {
     const tokens = generateTokens(req.user as IUser);
     res.redirect(
-      `${config.corsOrigin}/auth/callback?accessToken=${tokens.accessToken}&refreshToken=${tokens.refreshToken}`
+      oauthRedirect(tokens)
     );
   }
 );

@@ -12,23 +12,19 @@
     "test:coverage": "vitest run --coverage",
     "lint": "eslint src --ext .ts",
     "lint:fix": "eslint src --ext .ts --fix",
-    "seed": "tsx src/scripts/seed.ts",
-    "migrate": "tsx src/scripts/migrate.ts"
+    "seed": "tsx src/scripts/seedDemo.ts"
   },
   "dependencies": {
     "express": "^4.18.2",
     "socket.io": "^4.7.4",
     "mongoose": "^8.1.1",
     "ioredis": "^5.3.2",
-    "bullmq": "^5.1.6",
     "jsonwebtoken": "^9.0.2",
     "bcryptjs": "^2.4.3",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "passport-google-oauth20": "^2.0.0",
     "passport-github2": "^0.1.12",
-    "@aws-sdk/client-s3": "^3.500.0",
-    "@aws-sdk/s3-request-presigner": "^3.500.0",
     "cors": "^2.8.5",
     "helmet": "^7.1.0",
     "express-rate-limit": "^7.1.5",
@@ -36,15 +32,11 @@
     "morgan": "^1.10.0",
     "winston": "^3.11.0",
     "nanoid": "^5.0.4",
-    "dayjs": "^1.11.10",
     "zod": "^3.22.4",
     "dotenv": "^16.4.1",
     "compression": "^1.7.4",
     "cookie-parser": "^1.4.6",
-    "http-errors": "^2.0.0",
-    "uuid": "^9.0.1",
-    "y-protocols": "^1.0.6",
-    "yjs": "^13.6.11"
+    "http-errors": "^2.0.0"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
@@ -60,7 +52,6 @@
     "@types/passport-github2": "^1.2.9",
     "@types/passport-google-oauth20": "^2.0.14",
     "@types/passport-jwt": "^4.0.1",
-    "@types/uuid": "^9.0.7",
     "@typescript-eslint/eslint-plugin": "^6.20.0",
     "@typescript-eslint/parser": "^6.20.0",
     "eslint": "^8.56.0",
@@ -68,5 +59,9 @@
     "typescript": "^5.3.3",
     "vitest": "^1.2.2",
     "@vitest/coverage-v8": "^1.2.2"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20"
   }
 }

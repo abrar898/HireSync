@@ -1,173 +1,95 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import { Loader2 } from 'lucide-react';
+import { FormEvent, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Code2, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '@/stores/authStore';
+import { apiError } from '@/lib/api';
+import { cn } from '@/lib/utils';
+import { Spinner } from '@/components/ui';
+import { safeNext } from './LoginPage';
 
-const registerSchema = z
-  .object({
-    name: z.string().min(1, 'Name is required').max(100),
-    email: z.string().email('Invalid email address'),
-    password: z.string().min(8, 'Password must be at least 8 characters'),
-    confirmPassword: z.string(),
-    role: z.enum(['candidate', 'interviewer']),
-  })
-  .refine((data) => data.password === data.confirmPassword, {
-    message: "Passwords don't match",
-    path: ['confirmPassword'],
-  });
-
-type RegisterForm = z.infer<typeof registerSchema>;
+const ROLES = [
+  { value: 'interviewer' as const, label: 'I run interviews', icon: Users },
+  { value: 'candidate' as const, label: "I'm a candidate", icon: Code2 },
+];
 
 export function RegisterPage() {
-  const { register: registerUser } = useAuthStore();
+  const register = useAuthStore((s) => s.register);
   const navigate = useNavigate();
-  const [isLoading, setIsLoading] = useState(false);
+  const [params] = useSearchParams();
+  const invited = params.get('next')?.startsWith('/join/');
+  const [role, setRole] = useState<'interviewer' | 'candidate'>(invited ? 'candidate' : 'interviewer');
+  const [form, setForm] = useState({ name: '', email: '', password: '' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
-  const {
-    register,
-    handleSubmit,
-    formState: { errors },
-  } = useForm<RegisterForm>({
-    resolver: zodResolver(registerSchema),
-    defaultValues: {
-      role: 'candidate',
-    },
-  });
-
-  const onSubmit = async (data: RegisterForm) => {
-    setIsLoading(true);
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    if (form.password.length < 8) return setError('Use at least 8 characters for your password.');
+    setBusy(true);
     try {
-      await registerUser(data.email, data.password, data.name, data.role);
-      toast.success('Account created successfully!');
-      navigate('/dashboard');
-    } catch (error: unknown) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to create account';
-      toast.error(message);
-    } finally {
-      setIsLoading(false);
+      await register(form.email.trim(), form.password, form.name.trim(), role);
+      toast.success('Your account is ready');
+      navigate(safeNext(params.get('next')), { replace: true });
+    } catch (err) {
+      setError(apiError(err, 'Could not create your account'));
+      setBusy(false);
     }
-  };
+  }
+
+  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: e.target.value });
 
   return (
     <>
-      <div className="flex flex-col space-y-2 text-center">
-        <h1 className="text-2xl font-semibold tracking-tight">Create an account</h1>
-        <p className="text-sm text-muted-foreground">
-          Enter your details to get started
-        </p>
-      </div>
+      <h1 className="text-3xl font-bold">Create your account</h1>
+      <p className="mt-2 text-sm text-muted-foreground">Free, and it takes about a minute.</p>
 
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-        <div className="space-y-2">
-          <label htmlFor="name" className="text-sm font-medium">
-            Name
-          </label>
-          <input
-            id="name"
-            type="text"
-            className="input"
-            placeholder="John Doe"
-            disabled={isLoading}
-            {...register('name')}
-          />
-          {errors.name && (
-            <p className="text-sm text-destructive">{errors.name.message}</p>
-          )}
-        </div>
-
-        <div className="space-y-2">
-          <label htmlFor="email" className="text-sm font-medium">
-            Email
-          </label>
-          <input
-            id="email"
-            type="email"
-            className="input"
-            placeholder="name@example.com"
-            disabled={isLoading}
-            {...register('email')}
-          />
-          {errors.email && (
-            <p className="text-sm text-destructive">{errors.email.message}</p>
-          )}
-        </div>
-
-        <div className="space-y-2">
-          <label htmlFor="password" className="text-sm font-medium">
-            Password
-          </label>
-          <input
-            id="password"
-            type="password"
-            className="input"
-            disabled={isLoading}
-            {...register('password')}
-          />
-          {errors.password && (
-            <p className="text-sm text-destructive">{errors.password.message}</p>
-          )}
-        </div>
-
-        <div className="space-y-2">
-          <label htmlFor="confirmPassword" className="text-sm font-medium">
-            Confirm Password
-          </label>
-          <input
-            id="confirmPassword"
-            type="password"
-            className="input"
-            disabled={isLoading}
-            {...register('confirmPassword')}
-          />
-          {errors.confirmPassword && (
-            <p className="text-sm text-destructive">
-              {errors.confirmPassword.message}
-            </p>
-          )}
-        </div>
-
-        <div className="space-y-2">
-          <label className="text-sm font-medium">I am a</label>
-          <div className="flex gap-4">
-            <label className="flex items-center gap-2">
-              <input
-                type="radio"
-                value="candidate"
-                className="h-4 w-4"
-                disabled={isLoading}
-                {...register('role')}
-              />
-              <span className="text-sm">Candidate</span>
-            </label>
-            <label className="flex items-center gap-2">
-              <input
-                type="radio"
-                value="interviewer"
-                className="h-4 w-4"
-                disabled={isLoading}
-                {...register('role')}
-              />
-              <span className="text-sm">Interviewer</span>
-            </label>
+      <form onSubmit={onSubmit} className="mt-8 space-y-4" noValidate>
+        <fieldset>
+          <legend className="label">How will you use HireSync?</legend>
+          <div className="grid grid-cols-2 gap-2">
+            {ROLES.map(({ value, label, icon: Icon }) => (
+              <label
+                key={value}
+                className={cn(
+                  'flex cursor-pointer flex-col items-center gap-2 rounded-xl border px-3 py-3.5 text-center text-sm font-medium transition',
+                  role === value ? 'border-primary bg-accent text-accent-foreground ring-2 ring-primary/20' : 'hover:bg-muted'
+                )}
+              >
+                <input type="radio" name="role" value={value} checked={role === value} onChange={() => setRole(value)} className="sr-only" />
+                <Icon className="h-5 w-5" />
+                {label}
+              </label>
+            ))}
           </div>
-        </div>
+        </fieldset>
 
-        <button type="submit" className="btn-primary w-full" disabled={isLoading}>
-          {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          Create account
+        {error && (
+          <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-sm text-destructive">{error}</p>
+        )}
+
+        <div>
+          <label htmlFor="name" className="label">Full name</label>
+          <input id="name" autoComplete="name" className="input" value={form.name} onChange={set('name')} required />
+        </div>
+        <div>
+          <label htmlFor="email" className="label">Work email</label>
+          <input id="email" type="email" autoComplete="email" className="input" value={form.email} onChange={set('email')} required />
+        </div>
+        <div>
+          <label htmlFor="password" className="label">Password</label>
+          <input id="password" type="password" autoComplete="new-password" className="input" value={form.password} onChange={set('password')} aria-describedby="pw-hint" required />
+          <p id="pw-hint" className="mt-1.5 text-xs text-muted-foreground">At least 8 characters.</p>
+        </div>
+        <button type="submit" className="btn-primary w-full py-2.5" disabled={busy || !form.name || !form.email || !form.password}>
+          {busy ? <Spinner /> : 'Create account'}
         </button>
       </form>
 
-      <p className="text-center text-sm text-muted-foreground">
+      <p className="mt-8 text-center text-sm text-muted-foreground">
         Already have an account?{' '}
-        <Link to="/login" className="text-primary underline-offset-4 hover:underline">
-          Sign in
-        </Link>
+        <Link to={`/login${params.get('next') ? `?next=${encodeURIComponent(params.get('next')!)}` : ''}`} className="font-semibold text-primary hover:underline">Sign in</Link>
       </p>
     </>
   );

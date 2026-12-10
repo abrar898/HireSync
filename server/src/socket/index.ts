@@ -1,14 +1,34 @@
 import { Server as HttpServer } from 'http';
 import { Server, Socket } from 'socket.io';
 import jwt from 'jsonwebtoken';
-import { config } from '../config/index.js';
+import { config, corsOrigin } from '../config/index.js';
 import { logger } from '../utils/logger.js';
 import { Session } from '../models/Session.js';
+import { User } from '../models/User.js';
 import { getRedisClient, getRedisSubscriber } from '../config/redis.js';
 
-interface AuthenticatedSocket extends Socket {
+/**
+ * Realtime protocol for an interview room. Every event is scoped to the room
+ * the socket joined with `session:join`; nothing is accepted before that.
+ *
+ * client -> server                     server -> client
+ *   session:join   { sessionId }         session:state   { files, presence, chat, state }
+ *   session:leave                        user:joined     { userId, name, role }
+ *   editor:change  { path, content }     user:left       { userId }
+ *   editor:cursor  { path, position }    editor:change / editor:cursor (from others)
+ *   run:start                            run:start       { userId, name }
+ *   run:result     { stdout, ... }       run:result      { userId, name, ... }
+ *   chat:message   { message }           chat:message    { id, userId, name, message, timestamp }
+ *   chat:typing    { isTyping }          chat:typing     { userId, name, isTyping }
+ *   rtc:offer|answer|ice-candidate { targetUserId, ... } -> forwarded with fromUserId
+ *                                        session:state-update { state }
+ */
+
+interface AuthedSocket extends Socket {
   userId?: string;
   email?: string;
+  name?: string;
+  role?: 'host' | 'guest';
   sessionId?: string;
 }
 
@@ -18,320 +38,266 @@ interface JwtPayload {
   role: string;
 }
 
-interface CursorPosition {
-  line: number;
-  column: number;
+interface Presence {
+  userId: string;
+  name: string;
+  email: string;
+  role: 'host' | 'guest';
+  joinedAt: string;
 }
 
-interface EditorOperation {
-  type: 'insert' | 'delete' | 'replace';
-  position: { line: number; column: number };
-  text?: string;
-  length?: number;
-}
+const MAX_FILE_BYTES = 200_000;
+const MAX_CHAT_LENGTH = 2000;
+const CHAT_HISTORY = 100;
+const SAVE_DEBOUNCE_MS = 1500;
 
 let io: Server;
 
+// Latest editor content per session, flushed to MongoDB shortly after typing stops.
+const pendingSaves = new Map<string, { files: Map<string, string>; timer: NodeJS.Timeout }>();
+
+function scheduleSave(sessionId: string, path: string, content: string): void {
+  const entry = pendingSaves.get(sessionId) ?? { files: new Map<string, string>(), timer: undefined as unknown as NodeJS.Timeout };
+  entry.files.set(path, content);
+  clearTimeout(entry.timer);
+  entry.timer = setTimeout(() => void flushSave(sessionId), SAVE_DEBOUNCE_MS);
+  pendingSaves.set(sessionId, entry);
+}
+
+async function flushSave(sessionId: string): Promise<void> {
+  const entry = pendingSaves.get(sessionId);
+  if (!entry) return;
+  pendingSaves.delete(sessionId);
+  clearTimeout(entry.timer);
+  try {
+    await Promise.all(
+      [...entry.files].map(([path, content]) =>
+        Session.updateOne({ _id: sessionId, 'files.path': path }, { $set: { 'files.$.content': content } })
+      )
+    );
+  } catch (error) {
+    logger.error('Failed to save editor content:', error);
+  }
+}
+
+const room = (sessionId: string) => `session:${sessionId}`;
+
 export function initializeSocket(server: HttpServer): Server {
   io = new Server(server, {
-    cors: {
-      origin: config.corsOrigin,
-      methods: ['GET', 'POST'],
-      credentials: true,
-    },
+    cors: { origin: corsOrigin, methods: ['GET', 'POST'], credentials: true },
     pingTimeout: 60000,
     pingInterval: 25000,
+    maxHttpBufferSize: 1e6,
   });
 
-  // Authentication middleware
-  io.use(async (socket: AuthenticatedSocket, next) => {
+  io.use((socket: AuthedSocket, next) => {
     try {
-      const token = socket.handshake.auth.token;
-
-      if (!token) {
-        return next(new Error('Authentication required'));
-      }
-
+      const token = socket.handshake.auth?.token;
+      if (!token) return next(new Error('Authentication required'));
       const decoded = jwt.verify(token, config.jwtSecret) as JwtPayload;
       socket.userId = decoded.sub;
       socket.email = decoded.email;
-
       next();
-    } catch (error) {
-      logger.error('Socket auth error:', error);
+    } catch {
       next(new Error('Invalid token'));
     }
   });
 
-  io.on('connection', (socket: AuthenticatedSocket) => {
-    logger.info(`Socket connected: ${socket.id} (user: ${socket.email})`);
+  io.on('connection', (socket: AuthedSocket) => {
+    logger.debug(`Socket connected: ${socket.id} (${socket.email})`);
 
-    // Join session room
-    socket.on('session:join', async (data: { sessionId: string }) => {
+    socket.on('session:join', async (data: { sessionId?: string }) => {
       try {
-        const { sessionId } = data;
+        const sessionId = String(data?.sessionId ?? '');
+        if (socket.sessionId && socket.sessionId !== sessionId) await leave(socket);
 
-        const session = await Session.findById(sessionId);
+        const session = await Session.findById(sessionId).catch(() => null);
         if (!session) {
-          socket.emit('error', { message: 'Session not found' });
+          socket.emit('session:error', { message: 'Session not found' });
           return;
         }
 
-        // Verify user is part of session
         const isHost = session.hostUserId.toString() === socket.userId;
         const isGuest = session.guestUserId?.toString() === socket.userId;
-
         if (!isHost && !isGuest) {
-          socket.emit('error', { message: 'Not authorized for this session' });
+          socket.emit('session:error', { message: 'You are not part of this interview' });
           return;
         }
 
-        // Join room
-        socket.join(`session:${sessionId}`);
+        const user = await User.findById(socket.userId).select('name').lean();
+        socket.name = user?.name || socket.email || 'Participant';
+        socket.role = isHost ? 'host' : 'guest';
         socket.sessionId = sessionId;
+        await socket.join(room(sessionId));
 
-        // Store presence in Redis
-        const redis = getRedisClient();
-        await redis.hset(
-          `session:${sessionId}:presence`,
-          socket.userId!,
-          JSON.stringify({
-            socketId: socket.id,
-            email: socket.email,
-            role: isHost ? 'host' : 'guest',
-            joinedAt: new Date().toISOString(),
-          })
-        );
-        await redis.expire(`session:${sessionId}:presence`, 3600); // 1 hour TTL
+        const store = getRedisClient();
+        const presence: Presence = {
+          userId: socket.userId!,
+          name: socket.name,
+          email: socket.email!,
+          role: socket.role,
+          joinedAt: new Date().toISOString(),
+        };
+        await store.hset(`session:${sessionId}:presence`, socket.userId!, JSON.stringify(presence));
+        await store.expire(`session:${sessionId}:presence`, 6 * 3600);
 
-        // Notify others
-        socket.to(`session:${sessionId}`).emit('user:joined', {
-          userId: socket.userId,
-          email: socket.email,
-          role: isHost ? 'host' : 'guest',
+        socket.to(room(sessionId)).emit('user:joined', {
+          userId: presence.userId,
+          name: presence.name,
+          role: presence.role,
         });
 
-        // Send current presence list
-        const presenceData = await redis.hgetall(`session:${sessionId}:presence`);
-        const presence = Object.entries(presenceData).map(([id, data]) => ({
-          userId: id,
-          ...JSON.parse(data),
+        // Unsaved edits are newer than what MongoDB has.
+        const pending = pendingSaves.get(sessionId)?.files;
+        const files = session.files.map((f) => ({
+          path: f.path,
+          language: f.language,
+          content: pending?.get(f.path) ?? f.content,
         }));
+
+        const [presenceData, chatRaw] = await Promise.all([
+          store.hgetall(`session:${sessionId}:presence`),
+          store.lrange(`session:${sessionId}:chat`, 0, -1),
+        ]);
 
         socket.emit('session:state', {
           sessionId,
-          files: session.files,
-          presence,
           state: session.state,
+          files,
+          presence: Object.values(presenceData).map((p) => JSON.parse(p) as Presence),
+          chat: chatRaw.map((c) => JSON.parse(c)),
         });
-
-        logger.info(`User ${socket.email} joined session ${sessionId}`);
       } catch (error) {
         logger.error('Error joining session:', error);
-        socket.emit('error', { message: 'Failed to join session' });
+        socket.emit('session:error', { message: 'Failed to join session' });
       }
     });
 
-    // Leave session
-    socket.on('session:leave', async () => {
-      if (socket.sessionId) {
-        await handleLeaveSession(socket);
-      }
-    });
+    socket.on('session:leave', () => void leave(socket));
 
-    // Editor operations (OT/CRDT sync)
-    socket.on(
-      'editor:operation',
-      async (data: { fileId: string; operation: EditorOperation }) => {
-        if (!socket.sessionId) return;
-
-        // Broadcast to other participants
-        socket.to(`session:${socket.sessionId}`).emit('editor:operation', {
-          userId: socket.userId,
-          ...data,
-        });
-
-        // Optionally store operation for replay
-        const redis = getRedisClient();
-        await redis.rpush(
-          `session:${socket.sessionId}:ops`,
-          JSON.stringify({
-            userId: socket.userId,
-            timestamp: Date.now(),
-            ...data,
-          })
-        );
-      }
-    );
-
-    // Cursor position update
-    socket.on(
-      'editor:cursor',
-      (data: { fileId: string; position: CursorPosition }) => {
-        if (!socket.sessionId) return;
-
-        socket.to(`session:${socket.sessionId}`).emit('editor:cursor', {
-          userId: socket.userId,
-          ...data,
-        });
-      }
-    );
-
-    // Selection update
-    socket.on(
-      'editor:selection',
-      (data: { fileId: string; start: CursorPosition; end: CursorPosition }) => {
-        if (!socket.sessionId) return;
-
-        socket.to(`session:${socket.sessionId}`).emit('editor:selection', {
-          userId: socket.userId,
-          ...data,
-        });
-      }
-    );
-
-    // File save (snapshot)
-    socket.on(
-      'editor:save',
-      async (data: { fileId: string; content: string }) => {
-        if (!socket.sessionId) return;
-
-        try {
-          await Session.updateOne(
-            { _id: socket.sessionId, 'files.path': data.fileId },
-            { $set: { 'files.$.content': data.content } }
-          );
-
-          socket.to(`session:${socket.sessionId}`).emit('editor:saved', {
-            fileId: data.fileId,
-            savedBy: socket.userId,
-          });
-        } catch (error) {
-          logger.error('Error saving file:', error);
-        }
-      }
-    );
-
-    // WebRTC signaling
-    socket.on('rtc:offer', (data: { targetUserId: string; offer: RTCSessionDescriptionInit }) => {
-      const targetSocket = getSocketByUserId(data.targetUserId, socket.sessionId!);
-      if (targetSocket) {
-        targetSocket.emit('rtc:offer', {
-          fromUserId: socket.userId,
-          offer: data.offer,
-        });
-      }
-    });
-
-    socket.on('rtc:answer', (data: { targetUserId: string; answer: RTCSessionDescriptionInit }) => {
-      const targetSocket = getSocketByUserId(data.targetUserId, socket.sessionId!);
-      if (targetSocket) {
-        targetSocket.emit('rtc:answer', {
-          fromUserId: socket.userId,
-          answer: data.answer,
-        });
-      }
-    });
-
-    socket.on('rtc:ice-candidate', (data: { targetUserId: string; candidate: RTCIceCandidateInit }) => {
-      const targetSocket = getSocketByUserId(data.targetUserId, socket.sessionId!);
-      if (targetSocket) {
-        targetSocket.emit('rtc:ice-candidate', {
-          fromUserId: socket.userId,
-          candidate: data.candidate,
-        });
-      }
-    });
-
-    // Chat messages
-    socket.on('chat:message', (data: { message: string }) => {
-      if (!socket.sessionId) return;
-
-      io.to(`session:${socket.sessionId}`).emit('chat:message', {
+    socket.on('editor:change', (data: { path?: string; content?: string }) => {
+      if (!socket.sessionId || typeof data?.path !== 'string' || typeof data?.content !== 'string') return;
+      if (data.content.length > MAX_FILE_BYTES) return;
+      socket.to(room(socket.sessionId)).emit('editor:change', {
         userId: socket.userId,
-        email: socket.email,
-        message: data.message,
+        path: data.path,
+        content: data.content,
+      });
+      scheduleSave(socket.sessionId, data.path, data.content);
+    });
+
+    socket.on('editor:cursor', (data: { path?: string; position?: { line: number; column: number } }) => {
+      if (!socket.sessionId || !data?.position) return;
+      socket.to(room(socket.sessionId)).emit('editor:cursor', {
+        userId: socket.userId,
+        name: socket.name,
+        path: data.path,
+        position: { line: Number(data.position.line) || 1, column: Number(data.position.column) || 1 },
+      });
+    });
+
+    socket.on('run:start', () => {
+      if (!socket.sessionId) return;
+      socket.to(room(socket.sessionId)).emit('run:start', { userId: socket.userId, name: socket.name });
+    });
+
+    socket.on('run:result', (data: { stdout?: string; stderr?: string; exitCode?: number; executionTimeMs?: number; status?: string }) => {
+      if (!socket.sessionId) return;
+      const clip = (s: unknown) => String(s ?? '').slice(0, 20_000);
+      socket.to(room(socket.sessionId)).emit('run:result', {
+        userId: socket.userId,
+        name: socket.name,
+        stdout: clip(data?.stdout),
+        stderr: clip(data?.stderr),
+        exitCode: Number(data?.exitCode) || 0,
+        executionTimeMs: Number(data?.executionTimeMs) || 0,
+        status: data?.status === 'timeout' || data?.status === 'error' ? data.status : 'completed',
+      });
+    });
+
+    socket.on('chat:message', async (data: { message?: string }) => {
+      if (!socket.sessionId) return;
+      const message = String(data?.message ?? '').trim().slice(0, MAX_CHAT_LENGTH);
+      if (!message) return;
+      const entry = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        userId: socket.userId,
+        name: socket.name,
+        message,
         timestamp: new Date().toISOString(),
-      });
+      };
+      io.to(room(socket.sessionId)).emit('chat:message', entry);
+      const store = getRedisClient();
+      const key = `session:${socket.sessionId}:chat`;
+      await store.rpush(key, JSON.stringify(entry));
+      await store.ltrim(key, -CHAT_HISTORY, -1);
+      await store.expire(key, 24 * 3600);
     });
 
-    // Typing indicator
-    socket.on('chat:typing', (data: { isTyping: boolean }) => {
+    socket.on('chat:typing', (data: { isTyping?: boolean }) => {
       if (!socket.sessionId) return;
-
-      socket.to(`session:${socket.sessionId}`).emit('chat:typing', {
+      socket.to(room(socket.sessionId)).emit('chat:typing', {
         userId: socket.userId,
-        isTyping: data.isTyping,
+        name: socket.name,
+        isTyping: !!data?.isTyping,
       });
     });
 
-    // Disconnect handling
-    socket.on('disconnect', async () => {
-      logger.info(`Socket disconnected: ${socket.id}`);
-      if (socket.sessionId) {
-        await handleLeaveSession(socket);
-      }
-    });
+    // WebRTC signaling: forward to one participant in the same room.
+    for (const event of ['rtc:offer', 'rtc:answer', 'rtc:ice-candidate'] as const) {
+      socket.on(event, (data: { targetUserId?: string; [key: string]: unknown }) => {
+        if (!socket.sessionId || !data?.targetUserId) return;
+        const { targetUserId, ...payload } = data;
+        for (const target of socketsForUser(String(targetUserId), socket.sessionId)) {
+          target.emit(event, { ...payload, fromUserId: socket.userId });
+        }
+      });
+    }
+
+    socket.on('disconnect', () => void leave(socket));
   });
 
-  // Subscribe to Redis for cross-instance events
-  setupRedisSubscriptions();
-
+  void setupSubscriptions();
   return io;
 }
 
-async function handleLeaveSession(socket: AuthenticatedSocket): Promise<void> {
-  const sessionId = socket.sessionId!;
-
-  // Remove from presence
-  const redis = getRedisClient();
-  await redis.hdel(`session:${sessionId}:presence`, socket.userId!);
-
-  // Notify others
-  socket.to(`session:${sessionId}`).emit('user:left', {
-    userId: socket.userId,
-  });
-
-  socket.leave(`session:${sessionId}`);
+async function leave(socket: AuthedSocket): Promise<void> {
+  const sessionId = socket.sessionId;
+  if (!sessionId) return;
   socket.sessionId = undefined;
+  await socket.leave(room(sessionId));
 
-  logger.info(`User ${socket.email} left session ${sessionId}`);
-}
-
-function getSocketByUserId(
-  userId: string,
-  sessionId: string
-): AuthenticatedSocket | undefined {
-  const room = io.sockets.adapter.rooms.get(`session:${sessionId}`);
-  if (!room) return undefined;
-
-  for (const socketId of room) {
-    const socket = io.sockets.sockets.get(socketId) as AuthenticatedSocket;
-    if (socket?.userId === userId) {
-      return socket;
-    }
+  // Keep the user present if they still have another tab in the room.
+  const stillHere = socketsForUser(socket.userId!, sessionId).length > 0;
+  if (!stillHere) {
+    await getRedisClient().hdel(`session:${sessionId}:presence`, socket.userId!);
+    io.to(room(sessionId)).emit('user:left', { userId: socket.userId });
   }
-  return undefined;
+
+  if (!io.sockets.adapter.rooms.get(room(sessionId))?.size) await flushSave(sessionId);
 }
 
-async function setupRedisSubscriptions(): Promise<void> {
+function socketsForUser(userId: string, sessionId: string): AuthedSocket[] {
+  const members = io.sockets.adapter.rooms.get(room(sessionId));
+  if (!members) return [];
+  const result: AuthedSocket[] = [];
+  for (const id of members) {
+    const s = io.sockets.sockets.get(id) as AuthedSocket | undefined;
+    if (s?.userId === userId) result.push(s);
+  }
+  return result;
+}
+
+async function setupSubscriptions(): Promise<void> {
   try {
     const subscriber = await getRedisSubscriber();
-
     subscriber.psubscribe('session:*:state');
-
     subscriber.on('pmessage', (_pattern, channel, message) => {
-      const match = channel.match(/session:(.+):state/);
-      if (match) {
-        const sessionId = match[1];
-        const data = JSON.parse(message);
-        io.to(`session:${sessionId}`).emit('session:state-update', data);
-      }
+      const match = channel.match(/^session:(.+):state$/);
+      if (match) io.to(room(match[1])).emit('session:state-update', JSON.parse(message));
     });
-
-    logger.info('Redis subscriptions set up');
   } catch (error) {
-    logger.error('Failed to set up Redis subscriptions:', error);
+    logger.error('Failed to set up pub/sub subscriptions:', error);
   }
 }
 

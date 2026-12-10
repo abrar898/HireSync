@@ -1,183 +1,66 @@
-# HireSync - Realtime Technical Interview Platform
+# HireSync
 
-A production-quality platform for live technical interviews featuring collaborative code editing, WebRTC video/audio, secure containerized code execution, session recording, and enterprise features.
+Live coding interviews in the browser. The interviewer and candidate share a Monaco editor, run code, talk over video and chat, all in one room.
 
-## Features
+## What's in it
 
-- **Real-time Collaborative Editor** - Monaco editor with cursor presence and live sync
-- **WebRTC Video/Audio** - Peer-to-peer communication with TURN fallback
-- **Secure Code Execution** - Isolated Docker containers with resource limits
-- **Session Recording** - Record and replay interviews with timeline sync
-- **Question Bank** - Curated problem library with difficulty and tags
-- **Enterprise Ready** - SSO (SAML/OIDC), audit logs, webhooks
+- **Shared editor** – Monaco with live sync and the other person's cursor. Code is saved to MongoDB as you type.
+- **Run code in the browser** – JavaScript and TypeScript run in a Web Worker, Python runs on Pyodide. Both people see the output. Infinite loops are stopped after a few seconds.
+- **Video and audio** – peer-to-peer WebRTC (STUN by default, optional TURN). Camera and mic are only requested when you switch them on.
+- **Chat** – with typing indicator and unread badge, kept with the interview.
+- **Interview flow** – create an interview from the question bank, share the invite link, start it (timer runs), end it (room becomes read-only).
+- **Question bank** – six seeded problems with starter code in JS, TS and Python.
+- **Responsive** – three-column room on desktop, tabbed Problem / Code / Call / Chat on phones. Light and dark themes.
 
-## Tech Stack
+## Demo accounts
 
-| Layer | Technologies |
-|-------|-------------|
-| Frontend | React 18, TypeScript, Vite, TailwindCSS, Monaco Editor |
-| Backend | Node.js, Express, Socket.io, MongoDB, Redis |
-| Sandbox | Docker, BullMQ job queue, containerized runners |
-| Media | WebRTC, Coturn TURN server |
-| Infrastructure | Docker Compose, nginx, MinIO (S3-compatible) |
+Seeded on every API boot (`SEED_DEMO=true`), password `password123`:
 
-## Quick Start
+| Role | Email |
+|------|-------|
+| Interviewer | `interviewer@hiresync.dev` |
+| Candidate | `candidate@hiresync.dev` |
 
-### Prerequisites
+Both are attached to the demo room "Two Sum warm-up". Open one account in a private window to see both sides of the interview.
 
-- Node.js 20+
-- Docker & Docker Compose
-- Git
+## Stack
 
-### Development Setup
+| Part | Tech |
+|------|------|
+| `client/` | React 18, TypeScript, Vite, Tailwind, React Query, Zustand, Monaco, Socket.IO client |
+| `server/` | Node 20, Express, Socket.IO, Mongoose (MongoDB), JWT auth, optional Redis |
+| `sandbox-service/` | Optional Docker runner for server-side execution (C++, Go, Java, Rust) |
 
-1. **Clone and install dependencies**
-   ```bash
-   git clone https://github.com/your-org/hiresync.git
-   cd hiresync
-   npm install
-   ```
+## Run locally
 
-2. **Configure environment**
-   ```bash
-   cp .env.example .env
-   # Edit .env with your settings
-   ```
-
-3. **Start infrastructure services**
-   ```bash
-   docker-compose up -d mongo redis minio
-   ```
-
-4. **Start development servers**
-   ```bash
-   npm run dev
-   ```
-
-   This starts:
-   - API server at http://localhost:3001
-   - Client at http://localhost:3000
-   - Sandbox service at http://localhost:4000
-
-### Full Docker Setup
+Needs Node 20+ and a MongoDB (local or Atlas).
 
 ```bash
-docker-compose up --build
+npm install
+cp server/.env.example server/.env   # set MONGODB_URI
+cp client/.env.example client/.env
+npm run dev                          # API on :3001, web on :3000
 ```
 
-Access the app at http://localhost:3000
+## Deploy
 
-## Demo Accounts
+### 1. MongoDB Atlas
+Create a free cluster, a database user, allow `0.0.0.0/0` under Network Access, and copy the connection string (add a database name, e.g. `/hiresync`).
 
-| Role | Email | Password |
-|------|-------|----------|
-| Interviewer | interviewer@example.com | password123 |
-| Candidate | candidate@example.com | password123 |
+### 2. API on Render
+New → Blueprint → pick this repo. `render.yaml` creates `hiresync-api` and generates the JWT secrets. Fill in:
 
-## Project Structure
+- `MONGODB_URI` – the Atlas string
+- `CORS_ORIGIN` – your Vercel URL, e.g. `https://hiresync.vercel.app` (comma-separate several)
+- `CLIENT_URL` – the same Vercel URL (used for invite links and OAuth redirects)
 
-```
-hiresync/
-├── client/                 # React frontend
-│   ├── src/
-│   │   ├── components/    # UI components
-│   │   ├── pages/         # Route pages
-│   │   ├── stores/        # Zustand stores
-│   │   ├── lib/           # API, socket, WebRTC
-│   │   └── types/         # TypeScript types
-│   └── Dockerfile
-├── server/                 # Express API server
-│   ├── src/
-│   │   ├── routes/        # API routes
-│   │   ├── models/        # Mongoose models
-│   │   ├── middleware/    # Auth, validation
-│   │   ├── socket/        # Socket.io handlers
-│   │   └── config/        # Configuration
-│   └── Dockerfile
-├── sandbox-service/        # Code execution service
-│   ├── src/
-│   │   ├── executor/      # Docker execution
-│   │   └── utils/         # Logging
-│   └── Dockerfile
-├── shared/                 # Shared TypeScript types
-├── docs/                   # API documentation
-│   ├── openapi.yaml       # OpenAPI 3.1 spec
-│   └── schema.graphql     # GraphQL schema
-├── config/                 # Configuration files
-├── scripts/                # Setup scripts
-└── docker-compose.yml
-```
+Health check: `https://<service>.onrender.com/api/v1/health`.
 
-## API Documentation
+### 3. Web app on Vercel
+Import the repo, set **Root Directory** to `client` and add `VITE_API_URL=https://<service>.onrender.com`. `client/vercel.json` handles SPA routing.
 
-- **OpenAPI Spec**: `docs/openapi.yaml`
-- **GraphQL Schema**: `docs/schema.graphql`
-- **Swagger UI**: http://localhost:3001/docs (when running)
-
-## Key Endpoints
-
-| Method | Path | Description |
-|--------|------|-------------|
-| POST | /api/v1/auth/login | Authenticate user |
-| POST | /api/v1/sessions | Create interview session |
-| POST | /api/v1/sessions/:id/run | Execute code |
-| GET | /api/v1/sessions/:id/replay | Get recording |
-
-## Socket Events
-
-| Event | Direction | Description |
-|-------|-----------|-------------|
-| session:join | Client→Server | Join a session |
-| editor:update | Client→Server | Sync code changes |
-| editor:cursor | Client→Server | Sync cursor position |
-| run:start | Client→Server | Execute code |
-| run:result | Server→Client | Execution result |
-
-## Security
-
-- JWT authentication with refresh tokens
-- Sandboxed code execution (no network, resource limits)
-- Rate limiting and input validation
-- CORS configuration
-- Helmet security headers
-
-## Environment Variables
-
-See `.env.example` for all available options. Key variables:
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `NODE_ENV` | Environment | development |
-| `JWT_SECRET` | JWT signing key | (required) |
-| `MONGODB_URI` | MongoDB connection | mongodb://localhost |
-| `REDIS_URL` | Redis connection | redis://localhost |
-| `MAX_CONCURRENT_JOBS` | Sandbox concurrency | 5 |
-
-## Scripts
-
-```bash
-npm run dev           # Start dev servers
-npm run build         # Build all packages
-npm run test          # Run tests
-npm run lint          # Run linter
-npm run docker:dev    # Docker dev mode
-npm run docker:prod   # Docker production
-npm run db:seed       # Seed demo data
-```
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Run tests and linting
-5. Submit a pull request
-
-## License
-
-MIT License - see LICENSE file
-
-## Support
-
-- Issues: https://github.com/your-org/hiresync/issues
-- Docs: https://docs.hiresync.dev
+### Notes
+- Without `REDIS_URL` the API keeps presence and chat in memory, so run a single instance (the free plan does). Add Render Key Value and set `REDIS_URL` to scale out.
+- Free Render services sleep when idle; the first request after a while takes ~30 seconds.
+- Server-side execution needs `SANDBOX_SERVICE_URL` + `REDIS_URL` and a host that can run Docker; otherwise the room uses in-browser execution.
+- For calls between networks that block peer-to-peer traffic, set `VITE_TURN_URL`, `VITE_TURN_USERNAME`, `VITE_TURN_PASSWORD`.

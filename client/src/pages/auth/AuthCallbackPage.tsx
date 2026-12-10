@@ -1,42 +1,28 @@
 import { useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useAuthStore } from '@/stores/authStore';
+import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
+import { useAuthStore } from '@/stores/authStore';
+import { PageSpinner } from '@/components/ui';
 
+/** OAuth lands here with tokens in the URL fragment (never sent to a server). */
 export function AuthCallbackPage() {
-  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { setTokens, fetchUser } = useAuthStore();
 
   useEffect(() => {
-    const accessToken = searchParams.get('accessToken');
-    const refreshToken = searchParams.get('refreshToken');
-    const error = searchParams.get('error');
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    const accessToken = params.get('accessToken');
+    const refreshToken = params.get('refreshToken');
+    window.history.replaceState(null, '', window.location.pathname);
 
-    if (error) {
-      toast.error('Authentication failed. Please try again.');
-      navigate('/login');
+    if (!accessToken || !refreshToken) {
+      toast.error('Sign in failed. Please try again.');
+      navigate('/login', { replace: true });
       return;
     }
+    setTokens(accessToken, refreshToken);
+    void fetchUser().then(() => navigate('/dashboard', { replace: true }));
+  }, [navigate, setTokens, fetchUser]);
 
-    if (accessToken && refreshToken) {
-      setTokens(accessToken, refreshToken);
-      fetchUser().then(() => {
-        toast.success('Welcome!');
-        navigate('/dashboard');
-      });
-    } else {
-      toast.error('Invalid authentication response');
-      navigate('/login');
-    }
-  }, [searchParams, setTokens, fetchUser, navigate]);
-
-  return (
-    <div className="flex min-h-screen items-center justify-center">
-      <div className="text-center">
-        <div className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
-        <p className="mt-4 text-muted-foreground">Completing sign in...</p>
-      </div>
-    </div>
-  );
+  return <PageSpinner />;
 }

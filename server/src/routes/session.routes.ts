@@ -3,10 +3,12 @@ import { z } from 'zod';
 import createError from 'http-errors';
 import { Session } from '../models/Session.js';
 import { RunJob } from '../models/RunJob.js';
+import { Question } from '../models/Question.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
-import { getRedisClient } from '../config/redis.js';
+import { getRedisClient, usingRedis } from '../config/redis.js';
 import { logger } from '../utils/logger.js';
+import { config } from '../config/index.js';
 
 const router = Router();
 
@@ -103,7 +105,14 @@ router.post(
       } = req.body;
 
       const duration = durationMin || durationMinutes || 45;
-      const sessionTitle = title || `${language.charAt(0).toUpperCase() + language.slice(1)} Interview`;
+      const question = questionId ? await Question.findById(questionId).catch(() => null) : null;
+      if (questionId && !question) {
+        throw createError(400, 'Question not found');
+      }
+      const sessionTitle =
+        title || (question ? question.title : `${language.charAt(0).toUpperCase() + language.slice(1)} Interview`);
+      const starterMap = question?.starterCode as unknown as Map<string, string> | undefined;
+      const starter = starterMap?.get(language) || getStarterCode(language);
 
       const session = await Session.create({
         hostUserId: req.user!._id,
@@ -111,7 +120,7 @@ router.post(
         title: sessionTitle,
         language,
         durationMinutes: duration,
-        difficulty: difficulty || 'medium',
+        difficulty: difficulty || question?.difficulty || 'medium',
         templateId,
         questionId,
         scheduledAt: scheduledAt ? new Date(scheduledAt) : undefined,
@@ -119,13 +128,13 @@ router.post(
         files: [
           {
             path: `main.${getExtension(language)}`,
-            content: getStarterCode(language),
+            content: starter,
             language,
           },
         ],
       });
 
-      const inviteLink = `http://localhost:3000/join/${session.inviteToken}`;
+      const inviteLink = `${config.clientUrl}/join/${session.inviteToken}`;
 
       logger.info(`Session created: ${session._id} by ${req.user!.email}`);
 
@@ -151,7 +160,7 @@ router.get(
       const session = await Session.findById(req.params.id)
         .populate('hostUserId', 'name email avatarUrl')
         .populate('guestUserId', 'name email avatarUrl')
-        .populate('questionId');
+        .populate('questionId', 'title description difficulty tags tests starterCode timeEstimateMinutes');
 
       if (!session) {
         throw createError(404, 'Session not found');
@@ -167,7 +176,14 @@ router.get(
         throw createError(403, 'Access denied');
       }
 
-      res.json({ session });
+      // Candidates never see hidden test cases.
+      const json = session.toObject({ flattenMaps: true }) as unknown as Record<string, unknown>;
+      const question = json.questionId as { tests?: Array<{ hidden?: boolean }> } | null;
+      if (!isHost && !isAdmin && question?.tests) {
+        question.tests = question.tests.filter((t) => !t.hidden);
+      }
+
+      res.json({ session: json });
     } catch (error) {
       next(error);
     }
@@ -184,7 +200,7 @@ router.post(
 
       const session = await Session.findOne({ inviteToken: token })
         .populate('hostUserId', 'name email avatarUrl')
-        .populate('questionId');
+        .populate('questionId', 'title difficulty');
 
       if (!session) {
         throw createError(404, 'Invalid invite token');
@@ -207,9 +223,11 @@ router.post(
         });
       }
 
-      // Set guest user if not already set
+      // Each interview has one candidate seat: the first person to accept the invite.
       if (!session.guestUserId) {
         session.guestUserId = req.user!._id;
+      } else if (session.guestUserId.toString() !== req.user!._id.toString()) {
+        throw createError(409, 'This interview already has a candidate');
       }
 
       // Update state to waiting if scheduled
@@ -257,9 +275,11 @@ router.post(
         throw createError(400, 'Session is not available for joining');
       }
 
-      // Set guest user if not already set
+      // Each interview has one candidate seat: the first person to accept the invite.
       if (!session.guestUserId) {
         session.guestUserId = req.user!._id;
+      } else if (session.guestUserId.toString() !== req.user!._id.toString()) {
+        throw createError(409, 'This interview already has a candidate');
       }
 
       // Update state to waiting if scheduled
@@ -353,6 +373,18 @@ router.post(
 
       if (!['live', 'waiting'].includes(session.state)) {
         throw createError(400, 'Session is not active');
+      }
+
+      // Server-side execution needs the Docker sandbox worker, which reads jobs from Redis.
+      // Without it the client runs JavaScript, TypeScript and Python in a browser worker.
+      if (!config.sandboxServiceUrl || !usingRedis()) {
+        throw createError(501, 'Server-side execution is not enabled on this deployment');
+      }
+
+      const isParticipant = [session.hostUserId, session.guestUserId]
+        .some((id) => id?.toString() === req.user!._id.toString());
+      if (!isParticipant) {
+        throw createError(403, 'Access denied');
       }
 
       const { fileSnapshot, stdin = '', timeoutSec = 10 } = req.body;

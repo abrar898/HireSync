@@ -1,162 +1,85 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Plus, Video, Clock, CheckCircle, Calendar } from 'lucide-react';
+import { ArrowRight, BookOpen, CalendarClock, CheckCircle2, Plus, Radio, Video } from 'lucide-react';
 import { sessionsApi } from '@/lib/api';
-import { useAuthStore } from '@/stores/authStore';
-import { formatRelativeTime, SESSION_STATUS_LABELS, SESSION_STATUS_COLORS } from '@/lib/utils';
-import { cn } from '@/lib/utils';
+import { canHost, useAuthStore } from '@/stores/authStore';
 import type { Session } from '@/types';
+import { EmptyState, PageSpinner } from '@/components/ui';
+import { isOpen, SessionRow } from '@/components/SessionRow';
 
 export function DashboardPage() {
-  const { user } = useAuthStore();
+  const user = useAuthStore((s) => s.user);
+  const host = canHost(user?.role);
 
-  const { data: recentSessions, isLoading } = useQuery({
-    queryKey: ['sessions', 'recent'],
-    queryFn: () => sessionsApi.list({ limit: 5 }),
-    select: (res) => (res.data.sessions || res.data.data || []) as Session[],
+  const { data: sessions = [], isLoading } = useQuery({
+    queryKey: ['sessions', 'all'],
+    queryFn: () => sessionsApi.list({ limit: 100 }),
+    select: (res) => (res.data.sessions ?? []) as Session[],
   });
 
-  const { data: stats } = useQuery({
-    queryKey: ['sessions', 'stats'],
-    queryFn: async () => {
-      const [scheduled, live, completed] = await Promise.all([
-        sessionsApi.list({ state: 'scheduled', limit: 1 }),
-        sessionsApi.list({ state: 'live', limit: 1 }),
-        sessionsApi.list({ state: 'completed', limit: 1 }),
-      ]);
-      return {
-        scheduled: scheduled.data.pagination?.total || 0,
-        live: live.data.pagination?.total || 0,
-        completed: completed.data.pagination?.total || 0,
-      };
-    },
-  });
+  const open = sessions.filter(isOpen);
+  const stats = [
+    { label: 'Ready or live', value: sessions.filter((s) => ['waiting', 'live', 'paused'].includes(s.state)).length, icon: Radio, tone: 'text-emerald-600 dark:text-emerald-400' },
+    { label: 'Scheduled', value: sessions.filter((s) => s.state === 'scheduled').length, icon: CalendarClock, tone: 'text-sky-600 dark:text-sky-400' },
+    { label: 'Completed', value: sessions.filter((s) => s.state === 'completed').length, icon: CheckCircle2, tone: 'text-muted-foreground' },
+  ];
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
 
   return (
-    <div className="p-6">
-      {/* Header */}
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold">Welcome back, {user?.name?.split(' ')[0]}</h1>
-        <p className="mt-1 text-muted-foreground">
-          Here's what's happening with your interviews
-        </p>
-      </div>
-
-      {/* Stats */}
-      <div className="mb-8 grid gap-4 md:grid-cols-3">
-        <div className="card p-6">
-          <div className="flex items-center gap-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-blue-100 text-blue-600 dark:bg-blue-900 dark:text-blue-300">
-              <Calendar className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-sm text-muted-foreground">Scheduled</p>
-              <p className="text-2xl font-bold">{stats?.scheduled || 0}</p>
-            </div>
-          </div>
+    <div className="animate-fade-up">
+      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="eyebrow">{greeting}</p>
+          <h1 className="mt-2 text-2xl font-bold sm:text-3xl">{user?.name?.split(' ')[0]}, {host ? "here's your interview loop." : 'here are your interviews.'}</h1>
         </div>
-        <div className="card p-6">
-          <div className="flex items-center gap-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-green-100 text-green-600 dark:bg-green-900 dark:text-green-300">
-              <Video className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-sm text-muted-foreground">Live Now</p>
-              <p className="text-2xl font-bold">{stats?.live || 0}</p>
-            </div>
-          </div>
-        </div>
-        <div className="card p-6">
-          <div className="flex items-center gap-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-purple-100 text-purple-600 dark:bg-purple-900 dark:text-purple-300">
-              <CheckCircle className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-sm text-muted-foreground">Completed</p>
-              <p className="text-2xl font-bold">{stats?.completed || 0}</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Quick Actions */}
-      <div className="mb-8">
-        <h2 className="mb-4 text-lg font-semibold">Quick Actions</h2>
-        <div className="flex flex-wrap gap-4">
-          <Link to="/sessions/new" className="btn-primary">
-            <Plus className="mr-2 h-4 w-4" />
-            New Interview
-          </Link>
-          <Link to="/questions" className="btn-outline">
-            Browse Questions
-          </Link>
-        </div>
-      </div>
-
-      {/* Recent Sessions */}
-      <div>
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Recent Sessions</h2>
-          <Link to="/sessions" className="text-sm text-primary hover:underline">
-            View all
-          </Link>
-        </div>
-
-        {isLoading ? (
-          <div className="flex items-center justify-center py-8">
-            <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-          </div>
-        ) : recentSessions?.length === 0 ? (
-          <div className="card p-8 text-center">
-            <Video className="mx-auto h-12 w-12 text-muted-foreground" />
-            <h3 className="mt-4 font-semibold">No sessions yet</h3>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Create your first interview session to get started
-            </p>
-            <Link to="/sessions/new" className="btn-primary mt-4 inline-flex">
-              <Plus className="mr-2 h-4 w-4" />
-              Create Session
-            </Link>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {recentSessions?.map((session) => (
-              <Link
-                key={session.id}
-                to={`/session/${session.id}`}
-                className="card block p-4 transition-colors hover:bg-accent"
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-4">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                      <Video className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <p className="font-medium">
-                        {session.language.charAt(0).toUpperCase() +
-                          session.language.slice(1)}{' '}
-                        Interview
-                      </p>
-                      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                        <Clock className="h-3 w-3" />
-                        {formatRelativeTime(session.createdAt)}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className={cn(
-                      'badge',
-                      SESSION_STATUS_COLORS[session.state]
-                    )}
-                  >
-                    {SESSION_STATUS_LABELS[session.state]}
-                  </span>
-                </div>
-              </Link>
-            ))}
-          </div>
+        {host && (
+          <Link to="/sessions/new" className="btn-primary"><Plus className="h-4 w-4" /> New interview</Link>
         )}
       </div>
+
+      <div className="grid grid-cols-3 gap-3 sm:gap-4">
+        {stats.map(({ label, value, icon: Icon, tone }) => (
+          <div key={label} className="card p-4 sm:p-5">
+            <Icon className={`h-5 w-5 ${tone}`} />
+            <p className="mt-3 font-display text-2xl font-bold sm:text-3xl">{isLoading ? '–' : value}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground sm:text-sm">{label}</p>
+          </div>
+        ))}
+      </div>
+
+      <section className="mt-10">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Upcoming and open</h2>
+          <Link to="/sessions" className="text-sm font-medium text-primary hover:underline">All interviews</Link>
+        </div>
+        {isLoading ? (
+          <PageSpinner />
+        ) : open.length === 0 ? (
+          <EmptyState
+            icon={<Video className="h-5 w-5" />}
+            title={host ? 'No open interviews' : 'Nothing scheduled'}
+            action={host ? <Link to="/sessions/new" className="btn-primary"><Plus className="h-4 w-4" /> Create an interview</Link> : undefined}
+          >
+            {host ? 'Create one and send the invite link to your candidate.' : 'When an interviewer sends you an invite link, the interview shows up here.'}
+          </EmptyState>
+        ) : (
+          <div className="card divide-y overflow-hidden">
+            {open.slice(0, 6).map((s) => <SessionRow key={s.id} session={s} userId={user?.id} />)}
+          </div>
+        )}
+      </section>
+
+      {host && (
+        <Link to="/questions" className="card group mt-6 flex items-center gap-4 p-5 transition hover:border-primary/40">
+          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent text-accent-foreground"><BookOpen className="h-5 w-5" /></span>
+          <span className="flex-1">
+            <span className="block font-semibold">Browse the question bank</span>
+            <span className="block text-sm text-muted-foreground">Start an interview from a problem with starter code in each language.</span>
+          </span>
+          <ArrowRight className="h-4 w-4 text-muted-foreground transition group-hover:translate-x-0.5 group-hover:text-primary" />
+        </Link>
+      )}
     </div>
   );
 }

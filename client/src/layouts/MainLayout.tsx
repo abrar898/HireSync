@@ -1,159 +1,133 @@
-import { Outlet, NavLink, useNavigate } from 'react-router-dom';
-import {
-  LayoutDashboard,
-  Video,
-  FileQuestion,
-  Settings,
-  LogOut,
-  Menu,
-  X,
-  Sun,
-  Moon,
-} from 'lucide-react';
-import { useState, useEffect } from 'react';
-import { useAuthStore } from '@/stores/authStore';
-import { cn, getInitials } from '@/lib/utils';
+import { useEffect, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate, Link } from 'react-router-dom';
+import { BookOpen, LayoutDashboard, LogOut, Menu, Plus, Settings, Video, X } from 'lucide-react';
+import { Logo } from '@/components/Brand';
+import { Avatar, ThemeToggle } from '@/components/ui';
+import { canHost, useAuthStore } from '@/stores/authStore';
+import { cn } from '@/lib/utils';
 
-const navItems = [
-  { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/sessions', icon: Video, label: 'Sessions' },
-  { to: '/questions', icon: FileQuestion, label: 'Questions' },
-  { to: '/settings', icon: Settings, label: 'Settings' },
+const NAV = [
+  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { to: '/sessions', label: 'Interviews', icon: Video },
+  { to: '/questions', label: 'Question bank', icon: BookOpen },
+  { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
-export function MainLayout() {
+const ROLE_LABEL: Record<string, string> = {
+  candidate: 'Candidate',
+  interviewer: 'Interviewer',
+  hiring_manager: 'Hiring manager',
+  org_admin: 'Org admin',
+  admin: 'Admin',
+};
+
+function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { user, logout } = useAuthStore();
   const navigate = useNavigate();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [darkMode, setDarkMode] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return document.documentElement.classList.contains('dark');
-    }
-    return false;
-  });
-
-  useEffect(() => {
-    if (darkMode) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
-  }, [darkMode]);
-
-  const handleLogout = () => {
-    logout();
-    navigate('/login');
-  };
 
   return (
-    <div className="min-h-screen bg-background">
-      {/* Mobile sidebar backdrop */}
-      {sidebarOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
-          onClick={() => setSidebarOpen(false)}
-        />
+    <div className="flex h-full flex-col">
+      <div className="flex h-16 items-center px-5">
+        <Logo to="/dashboard" />
+      </div>
+
+      {canHost(user?.role) && (
+        <div className="px-3 pb-2">
+          <Link to="/sessions/new" onClick={onNavigate} className="btn-primary w-full">
+            <Plus className="h-4 w-4" /> New interview
+          </Link>
+        </div>
       )}
 
-      {/* Sidebar */}
-      <aside
-        className={cn(
-          'fixed left-0 top-0 z-50 h-screen w-64 transform border-r bg-background transition-transform duration-200 lg:translate-x-0',
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
-        )}
-      >
-        <div className="flex h-full flex-col">
-          {/* Logo */}
-          <div className="flex h-16 items-center justify-between border-b px-4">
-            <NavLink to="/" className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                <Video className="h-5 w-5" />
-              </div>
-              <span className="text-xl font-bold">HireSync</span>
-            </NavLink>
-            <button
-              className="btn-ghost btn-icon lg:hidden"
-              onClick={() => setSidebarOpen(false)}
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
+      <nav className="flex-1 space-y-0.5 px-3 py-2" aria-label="Main">
+        {NAV.map(({ to, label, icon: Icon }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={to === '/sessions'}
+            onClick={onNavigate}
+            className={({ isActive }) =>
+              cn(
+                'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                isActive ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              )
+            }
+          >
+            <Icon className="h-4 w-4" />
+            {label}
+          </NavLink>
+        ))}
+      </nav>
 
-          {/* Navigation */}
-          <nav className="flex-1 space-y-1 p-4">
-            {navItems.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={({ isActive }) =>
-                  cn(
-                    'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
-                    isActive
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
-                  )
-                }
-                onClick={() => setSidebarOpen(false)}
-              >
-                <item.icon className="h-5 w-5" />
-                {item.label}
-              </NavLink>
-            ))}
-          </nav>
-
-          {/* User section */}
-          <div className="border-t p-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary text-sm font-medium text-primary-foreground">
-                {user?.avatarUrl ? (
-                  <img
-                    src={user.avatarUrl}
-                    alt={user.name}
-                    className="h-full w-full rounded-full object-cover"
-                  />
-                ) : (
-                  getInitials(user?.name || 'U')
-                )}
-              </div>
-              <div className="flex-1 truncate">
-                <p className="truncate text-sm font-medium">{user?.name}</p>
-                <p className="truncate text-xs text-muted-foreground">
-                  {user?.email}
-                </p>
-              </div>
-            </div>
-            <div className="mt-4 flex items-center gap-2">
-              <button
-                className="btn-ghost btn-icon flex-1"
-                onClick={() => setDarkMode(!darkMode)}
-                title={darkMode ? 'Light mode' : 'Dark mode'}
-              >
-                {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-              </button>
-              <button
-                className="btn-ghost flex flex-1 items-center justify-center gap-2 text-sm text-destructive"
-                onClick={handleLogout}
-              >
-                <LogOut className="h-4 w-4" />
-                Logout
-              </button>
-            </div>
+      <div className="border-t p-3">
+        <div className="flex items-center gap-3 rounded-lg px-2 py-2">
+          <Avatar name={user?.name || ''} className="h-8 w-8" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold">{user?.name}</p>
+            <p className="truncate text-xs text-muted-foreground">{ROLE_LABEL[user?.role ?? ''] ?? user?.role}</p>
           </div>
+          <ThemeToggle />
         </div>
+        <button
+          type="button"
+          onClick={() => {
+            logout();
+            navigate('/', { replace: true });
+          }}
+          className="btn-ghost mt-1 w-full justify-start text-muted-foreground"
+        >
+          <LogOut className="h-4 w-4" /> Sign out
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function MainLayout() {
+  const [open, setOpen] = useState(false);
+  const { pathname } = useLocation();
+  const title = NAV.find((n) => pathname.startsWith(n.to))?.label ?? (pathname === '/sessions/new' ? 'New interview' : '');
+
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('keydown', onKey);
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = '';
+    };
+  }, [open]);
+
+  return (
+    <div className="min-h-[100dvh] bg-background">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r bg-surface lg:block">
+        <Sidebar />
       </aside>
 
-      {/* Main content */}
+      {open && (
+        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
+          <button type="button" className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" onClick={() => setOpen(false)} aria-label="Close menu" />
+          <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw] animate-slide-in border-r bg-surface shadow-2xl">
+            <button type="button" className="btn-ghost btn-icon absolute right-3 top-3.5" onClick={() => setOpen(false)} aria-label="Close menu">
+              <X className="h-5 w-5" />
+            </button>
+            <Sidebar onNavigate={() => setOpen(false)} />
+          </aside>
+        </div>
+      )}
+
       <div className="lg:pl-64">
-        {/* Top bar (mobile) */}
-        <header className="sticky top-0 z-30 flex h-16 items-center gap-4 border-b bg-background px-4 lg:hidden">
-          <button className="btn-ghost btn-icon" onClick={() => setSidebarOpen(true)}>
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b bg-background/85 px-4 backdrop-blur lg:hidden">
+          <button type="button" className="btn-ghost btn-icon -ml-2" onClick={() => setOpen(true)} aria-label="Open menu">
             <Menu className="h-5 w-5" />
           </button>
-          <span className="text-lg font-semibold">HireSync</span>
+          <span className="font-display font-semibold">{title}</span>
         </header>
-
-        {/* Page content */}
-        <main className="min-h-[calc(100vh-4rem)] lg:min-h-screen">
+        <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-10 lg:py-10">
           <Outlet />
         </main>
       </div>

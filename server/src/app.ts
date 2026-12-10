@@ -8,7 +8,9 @@ import rateLimit from 'express-rate-limit';
 import createError from 'http-errors';
 import passport from 'passport';
 
-import { config } from './config/index.js';
+import { config, corsOrigin } from './config/index.js';
+import mongoose from 'mongoose';
+import { usingRedis } from './config/redis.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { configurePassport } from './config/passport.js';
 
@@ -44,7 +46,7 @@ app.use(helmet({
 
 // CORS
 app.use(cors({
-  origin: config.corsOrigin,
+  origin: corsOrigin,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
@@ -75,14 +77,20 @@ if (config.nodeEnv !== 'test') {
 configurePassport(passport);
 app.use(passport.initialize());
 
-// Health check endpoint
-app.get('/health', (_req: Request, res: Response) => {
-  res.status(200).json({
-    status: 'healthy',
+// Health check endpoint (used by Render's health check)
+const health = (_req: Request, res: Response) => {
+  const database = mongoose.connection.readyState === 1 ? 'connected' : 'disconnected';
+  res.status(database === 'connected' ? 200 : 503).json({
+    status: database === 'connected' ? 'healthy' : 'degraded',
+    database,
+    store: usingRedis() ? 'redis' : 'memory',
+    codeExecution: config.sandboxServiceUrl ? 'sandbox' : 'browser',
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
   });
-});
+};
+app.get('/health', health);
+app.get('/api/v1/health', health);
 
 // API Routes
 app.use('/api/v1/auth', authRoutes);
